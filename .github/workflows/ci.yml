@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # GitHub-hosted runners only.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - name: every skill has a name and a description
+        run: |
+          for f in skills/*/SKILL.md; do
+            head -1 "$f" | grep -qx -- '---' || { echo "missing front matter: $f"; exit 1; }
+            grep -q '^name: ' "$f" && grep -q '^description: ' "$f" || { echo "missing name/description: $f"; exit 1; }
+          done
+      - name: new-project.sh smoke test
+        run: |
+          p="$(mktemp -d)/demo app"
+          mkdir -p "$p"
+          scripts/new-project.sh "$p" "Demo & Co/1" > /dev/null
+          test -f "$p/CLAUDE.md" && grep -q 'Demo & Co/1 の作業ルール' "$p/CLAUDE.md"
+          test -f "$p/docs/methodology.md"
+          test -f "$p/docs/features/_template/00-requirements.md"
+          # a second run must not overwrite anything
+          echo keep >> "$p/CLAUDE.md"
+          scripts/new-project.sh "$p" "Other" > /dev/null
+          tail -1 "$p/CLAUDE.md" | grep -qx keep
+      - name: install-skills.sh smoke test
+        run: |
+          d="$(mktemp -d)"
+          CLAUDE_SKILLS_DIR="$d" scripts/install-skills.sh
+          for s in dispatch deliver spec accept; do test -f "$d/$s/SKILL.md"; done
